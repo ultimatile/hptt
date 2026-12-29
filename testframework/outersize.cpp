@@ -4,10 +4,12 @@
  * allocations (outer sizes) and for auto-tuned plans.
  *
  * Every element of B's allocation is checked, and so is a margin on both sides of it.
- * All values are small integers, so the results are exact and compared with ==.
+ * The elements of the tensors are small integers, so the results are exact and compared
+ * with ==. The rest of A is NaN, so that execute() gives a wrong result if it reads it.
  */
 
 #include <algorithm>
+#include <cassert>
 #include <complex>
 #include <cstdio>
 #include <functional>
@@ -15,6 +17,7 @@
 #include <memory>
 #include <numeric>
 #include <random>
+#include <utility>
 #include <vector>
 
 #include "../include/hptt.h"
@@ -85,10 +88,13 @@ static void print(const char *label, const Ints &v)
       printf("%d,", x);
 }
 
-// Returns whether HPTT's result is correct. A positive maxCandidates limits the auto-tuning.
+// Returns whether B has the expected values after create_plan() and after execute(). A positive
+// maxCandidates selects the create_plan() that takes a limit on the auto-tuning candidates and
+// always uses MEASURE; then the plan also has to return that limit.
 template<typename floatType>
 static bool check(const Case &c, hptt::SelectionMethod method, int maxCandidates = -1)
 {
+   assert( maxCandidates <= 0 || method == hptt::MEASURE );
    typedef Element<floatType> E;
    const int dim = c.perm.size();
    const size_t margin = 4096;
@@ -123,18 +129,25 @@ static bool check(const Case &c, hptt::SelectionMethod method, int maxCandidates
    for(size_t n=0; n < written.size(); ++n)
       expected[written[n]] = results[n];
 
-   auto plan = hptt::create_plan(c.perm.data(), dim,
+   auto plan = maxCandidates > 0 ?
+      hptt::create_plan(c.perm.data(), dim,
+         alpha, A.data() + margin, c.size.data(), c.outerSizeA.data(),
+         beta, B.data() + margin, c.outerSizeB.data(),
+         maxCandidates, c.numThreads, nullptr, c.useRowMajor) :
+      hptt::create_plan(c.perm.data(), dim,
          alpha, A.data() + margin, c.size.data(), c.outerSizeA.data(),
          beta, B.data() + margin, c.outerSizeB.data(),
          method, c.numThreads, nullptr, c.useRowMajor);
-   if( maxCandidates > 0 ){
-      plan->setMaxAutotuningCandidates(maxCandidates);
-      plan->createPlan();
-   }
-   // auto-tuning may overwrite the elements of B, but nothing around them
-   for(size_t b : written)
-      B[b] = initial[b];
-   bool correct = B == initial;
+   bool correct = true;
+   if( c.betaIsZero && method != hptt::ESTIMATE )
+      for(size_t b : written){
+         // auto-tuning may set these elements to zero, but to nothing else
+         correct = correct && (B[b] == initial[b] || B[b] == E::make(0, 0));
+         B[b] = initial[b];
+      }
+   correct = correct && B == initial;
+   if( maxCandidates > 0 )
+      correct = correct && plan->getMaxAutotuningCandidates() == maxCandidates;
 
    plan->setConjA(c.conjA);
    plan->execute();
@@ -190,10 +203,11 @@ static Case fixedCase(const Ints &perm, const Ints &size, const Ints &outerSizeA
 }
 
 // The order of the indices is reversed, and all but the first and the last have size 1. Each of
-// those is padded in only one tensor, so HPTT keeps all of them, and both allocations have the
-// same size.
-static Case manyIndices(int dim)
+// those is padded in only one tensor, so HPTT keeps all of them. Half of them are padded in A and
+// half in B, so both allocations have the same size.
+static Case thirtyTwoIndices()
 {
+   const int dim = 32;
    Ints perm(dim), size(dim, 1), outerSizeA(dim, 1), outerSizeB(dim, 1);
    for(int i=0; i < dim; ++i)
       perm[i] = dim-1-i;
@@ -211,7 +225,11 @@ static int runTests()
 
    errors += !check<floatType>(fixedCase({0,2,1}, {2,2,2}, {2,2,2}, {3,2,2}), hptt::ESTIMATE);
    errors += !check<floatType>(fixedCase({3,2,1,0}, {1,7,9,1}, {1,9,9,2}, {1,10,9,2}), hptt::ESTIMATE);
-   errors += !check<floatType>(manyIndices(32), hptt::ESTIMATE);
+   // Two indices have stride 1 in A, or in B. With 256-bit registers, HPTT splits the size 63 into
+   // whole blocks, a half block, a quarter block and single elements for every type.
+   errors += !check<floatType>(fixedCase({1,0,2}, {1,63,3}, {1,63,10}, {63,2,3}), hptt::ESTIMATE);
+   errors += !check<floatType>(fixedCase({1,0,2}, {63,1,3}, {63,2,3}, {1,63,10}), hptt::ESTIMATE);
+   errors += !check<floatType>(thirtyTwoIndices(), hptt::ESTIMATE);
 
    std::mt19937 gen(1);
    int largerB = 0, sharedStride1 = 0;
@@ -229,7 +247,8 @@ static int runTests()
    for(int i=0; i < 40; ++i){
       const Case c = randomCase(gen, 4, i % 2);
       errors += !check<floatType>(c, hptt::MEASURE);
-      // MEASURE creates at most 201 plans
+      // MEASURE creates at most 201 plans, so the second limit is above their number
+      errors += !check<floatType>(c, hptt::MEASURE, 2);
       errors += !check<floatType>(c, hptt::MEASURE, 1000);
    }
    printf("%s tests: %d errors\n", Element<floatType>::name(), errors);

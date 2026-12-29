@@ -8,7 +8,7 @@ namespace hptt {
 class ComputeNode
 {
    public:
-      ComputeNode() : start(-1), end(-1), inc(-1), lda(-1), ldb(-1), isStride1A(false), isStride1B(false), next(nullptr) {}
+      ComputeNode() : start(-1), end(-1), inc(-1), lda(-1), ldb(-1), isFirstIndexA(false), isFirstIndexB(false), next(nullptr) {}
 
       ~ComputeNode() {
          if ( next != nullptr )
@@ -20,8 +20,8 @@ class ComputeNode
    size_t inc; //!< increment for at the current loop
    size_t lda; //!< stride of A w.r.t. the loop index
    size_t ldb; //!< stride of B w.r.t. the loop index
-   bool isStride1A; //!< whether this is the loop over the first index of A. Other loops can have lda == 1 too, if the first index has size 1.
-   bool isStride1B; //!< whether this is the loop over the first index of B. Other loops can have ldb == 1 too, if that index has size 1.
+   bool isFirstIndexA; //!< whether this is the loop over the first index of A. Other loops can have lda == 1 too, if the outer size of the first index of A is 1.
+   bool isFirstIndexB; //!< whether this is the loop over the first index of B. Other loops can have ldb == 1 too, if the outer size of the first index of B is 1.
    ComputeNode *next; //!< next ComputeNode, this might be another loop or 'nullptr' (i.e., indicating that the macro-kernel should be called)
 };
 

@@ -578,9 +578,9 @@ void transpose_int_scalar( const floatType* __restrict__ A, int sizeStride1A,
    if( plan->next->next != nullptr ){
       // recurse
       int i = plan->start;
-      if( plan->isStride1A )
+      if( plan->isFirstIndexA )
          transpose_int_scalar<betaIsZero, floatType, conjA>( &A[i*lda], end - plan->start, &B[i*ldb], sizeStride1B, alpha, beta, plan->next);
-      else if( plan->isStride1B )
+      else if( plan->isFirstIndexB )
          transpose_int_scalar<betaIsZero, floatType, conjA>( &A[i*lda], sizeStride1A, &B[i*ldb], end - plan->start, alpha, beta, plan->next);
       else
          for(; i < end; i++)
@@ -592,9 +592,9 @@ void transpose_int_scalar( const floatType* __restrict__ A, int sizeStride1A,
       int i = plan->start;
       const size_t scalarRemainder = plan->end - plan->start;
       if( scalarRemainder > 0 ){
-         if( plan->isStride1A )
+         if( plan->isFirstIndexA )
             macro_kernel_scalar<betaIsZero,floatType, conjA>(&A[i*lda], lda_macro, scalarRemainder, &B[i*ldb], ldb_macro, sizeStride1B, alpha, beta);
-         else if( plan->isStride1B )
+         else if( plan->isFirstIndexB )
             macro_kernel_scalar<betaIsZero,floatType, conjA>(&A[i*lda], lda_macro, sizeStride1A, &B[i*ldb], ldb_macro, scalarRemainder, alpha, beta);
       }
    }
@@ -624,22 +624,22 @@ void transpose_int( const floatType* __restrict__ A, const floatType* __restrict
       }
       // remainder
       if( blocking_/2 >= blocking_micro_ && (i + blocking_/2) <= plan->end ){
-         if( plan->isStride1A )
+         if( plan->isFirstIndexA )
             transpose_int<blocking_/2, blockingB, betaIsZero, floatType, useStreamingStores, conjA>( &A[i*lda], Anext, &B[i*ldb], Bnext, alpha, beta, plan->next);
-         else if( plan->isStride1B )
+         else if( plan->isFirstIndexB )
             transpose_int<blockingA, blocking_/2, betaIsZero, floatType, useStreamingStores, conjA>( &A[i*lda], Anext, &B[i*ldb], Bnext, alpha, beta, plan->next);
          i+=blocking_/2;
       }
       if( blocking_/4 >= blocking_micro_ && (i + blocking_/4) <= plan->end ){
-         if( plan->isStride1A )
+         if( plan->isFirstIndexA )
             transpose_int<blocking_/4, blockingB, betaIsZero, floatType, useStreamingStores, conjA>( &A[i*lda], Anext, &B[i*ldb], Bnext, alpha, beta, plan->next);
-         else if( plan->isStride1B )
+         else if( plan->isFirstIndexB )
             transpose_int<blockingA, blocking_/4, betaIsZero, floatType, useStreamingStores, conjA>( &A[i*lda], Anext, &B[i*ldb], Bnext, alpha, beta, plan->next);
          i+=blocking_/4;
       }
       const size_t scalarRemainder = plan->end - i;
       if( scalarRemainder > 0 ){
-         if( plan->isStride1A )
+         if( plan->isFirstIndexA )
             transpose_int_scalar<betaIsZero, floatType, conjA>( &A[i*lda], scalarRemainder, &B[i*ldb], -1, alpha, beta, plan->next);
          else
             transpose_int_scalar<betaIsZero, floatType, conjA>( &A[i*lda], -1, &B[i*ldb], scalarRemainder, alpha, beta, plan->next);
@@ -657,24 +657,24 @@ void transpose_int( const floatType* __restrict__ A, const floatType* __restrict
             macro_kernel<blockingA, blockingB, betaIsZero,floatType, useStreamingStores, conjA>(&A[i*lda], Anext, lda_macro, &B[i*ldb], Bnext, ldb_macro, alpha, beta);
       // remainder
       if( blocking_/2 >= blocking_micro_ && (i + blocking_/2) <= plan->end ){
-         if( plan->isStride1A )
+         if( plan->isFirstIndexA )
             macro_kernel<blocking_/2, blockingB, betaIsZero,floatType, useStreamingStores, conjA>(&A[i*lda], Anext, lda_macro, &B[i*ldb], Bnext, ldb_macro, alpha, beta);
-         else if( plan->isStride1B )
+         else if( plan->isFirstIndexB )
             macro_kernel<blockingA, blocking_/2, betaIsZero,floatType, useStreamingStores, conjA>(&A[i*lda], Anext, lda_macro, &B[i*ldb], Bnext, ldb_macro, alpha, beta);
          i+=blocking_/2;
       }
       if( blocking_/4 >= blocking_micro_ && (i + blocking_/4) <= plan->end ){
-         if( plan->isStride1A )
+         if( plan->isFirstIndexA )
             macro_kernel<blocking_/4, blockingB, betaIsZero,floatType, useStreamingStores, conjA>(&A[i*lda], Anext, lda_macro, &B[i*ldb], Bnext, ldb_macro, alpha, beta);
-         else if( plan->isStride1B )
+         else if( plan->isFirstIndexB )
             macro_kernel<blockingA, blocking_/4, betaIsZero,floatType, useStreamingStores, conjA>(&A[i*lda], Anext, lda_macro, &B[i*ldb], Bnext, ldb_macro, alpha, beta);
          i+=blocking_/4;
       }
       const size_t scalarRemainder = plan->end - i;
       if( scalarRemainder > 0 ){
-         if( plan->isStride1A )
+         if( plan->isFirstIndexA )
             macro_kernel_scalar<betaIsZero,floatType, conjA>(&A[i*lda], lda_macro, scalarRemainder, &B[i*ldb], ldb_macro, blockingB, alpha, beta);
-         else if( plan->isStride1B )
+         else if( plan->isFirstIndexB )
             macro_kernel_scalar<betaIsZero,floatType, conjA>(&A[i*lda], lda_macro, blockingA, &B[i*ldb], ldb_macro, scalarRemainder, alpha, beta);
       }
    }
@@ -1910,9 +1910,10 @@ void Transpose<floatType>::createPlans( std::vector<std::shared_ptr<Plan> > &pla
       loopOrders.push_back(loopOrder);
    }
 
-   // transpose_int_scalar() takes the block sizes from the loops over the first index of A and of B
-   for( const auto &loopOrder : loopOrders )
-      assert( loopOrder[dim_-1] == 0 || loopOrder[dim_-1] == perm_[0] );
+   // If the innermost loop runs over any other index, transpose_int_scalar() copies nothing, and
+   // transpose_int_constStride1() uses a stride of 1 for it
+   assert( std::all_of(loopOrders.begin(), loopOrders.end(), [this](const std::vector<int> &loopOrder)
+            { return loopOrder[dim_-1] == 0 || loopOrder[dim_-1] == perm_[0]; }) );
 
    const int posStride1A_inB = findPos(0, perm_);
    const int posStride1B_inA = perm_[0];
@@ -1960,8 +1961,8 @@ void Transpose<floatType>::createPlans( std::vector<std::shared_ptr<Plan> > &pla
 
                   currentNode->lda = lda_[index];
                   currentNode->ldb = ldb_[findPos(index, perm_)];
-                  currentNode->isStride1A = index == 0;
-                  currentNode->isStride1B = index == perm_[0];
+                  currentNode->isFirstIndexA = index == 0;
+                  currentNode->isFirstIndexB = index == perm_[0];
 
                   if( perm_[0] != 0 || l != dim_-1 ){
                      currentNode->next = new ComputeNode;

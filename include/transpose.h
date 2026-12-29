@@ -64,7 +64,8 @@ class Transpose
        *                            then the output data will be used during the
        *                            auto-tuning process. The original data (i.e., A and B), however, is preserved
        *                            after this function call completes -- unless your input
-       *                            data (i.e. A) has invalid data (e.g., NaN, inf).
+       *                            data (i.e. A) has invalid data (e.g., NaN, inf), or beta is (almost) zero,
+       *                            which may set the elements of B that the transposition writes to zero.
        * \param[in] numThreads number of threads that participate in this tensor transposition.
        * \param[in] threadIds Array of OpenMP threadIds that participate in this
        *            tensor transposition. This parameter is only important if you want to call
@@ -139,9 +140,11 @@ class Transpose
 
       /**
        * setMaxAutotuningCandidates() enables users to specify the maximum
-       * number of candidates that should be tested during the autotuning phase
+       * number of candidates that later calls to createPlan() should test
+       * during the autotuning phase
       */
-      void setMaxAutotuningCandidates (int num) { maxAutotuningCandidates_ = num; } 
+      void setMaxAutotuningCandidates (int num) { maxAutotuningCandidates_ = num; }
+      int getMaxAutotuningCandidates() const noexcept { return maxAutotuningCandidates_; }
 
       /**
        * This thread-safe function adds an OpenMP threadId to the set of threads
