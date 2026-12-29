@@ -133,6 +133,7 @@ std::shared_ptr<hptt::Transpose<FloatComplex> > create_plan( const int *perm, co
                   const int numThreads, const int *threadIds, const bool useRowMajor)
 {
    auto plan(std::make_shared<hptt::Transpose<FloatComplex> >(sizeA, perm, outerSizeA, outerSizeB, dim, A, alpha, B, beta, MEASURE, numThreads, threadIds, useRowMajor));
+   plan->setMaxAutotuningCandidates(maxAutotuningCandidates);
    plan->createPlan();
    return plan;
 }
