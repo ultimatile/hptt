@@ -138,8 +138,8 @@ class Transpose
       void resetThreadIds() noexcept { threadIds_.clear(); }
 
       /**
-       * setMaxAutotuningCandidates() enables users to specify the number of
-       * candidates that should be tested during the autotuning phase
+       * setMaxAutotuningCandidates() enables users to specify the maximum
+       * number of candidates that should be tested during the autotuning phase
       */
       void setMaxAutotuningCandidates (int num) { maxAutotuningCandidates_ = num; } 
 
