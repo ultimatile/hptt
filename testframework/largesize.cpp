@@ -63,35 +63,37 @@ enum Mode
    NUM_MODES
 };
 
+// Returns false, without executing the plan, if the parallel region gets fewer threads than the
+// plan has. The shares of the missing threads would not be computed.
 template<bool betaIsZero>
-static void execute(hptt::Transpose<float> &plan, float alpha, Mode mode)
+static bool execute(hptt::Transpose<float> &plan, float alpha, Mode mode)
 {
    plan.setAlpha(alpha);
    plan.setBeta(betaIsZero ? 0.f : 1.f);
    plan.setConjA(mode == CONJ);
    if( mode != REGION ){
       plan.execute();
-      return;
+      return true;
    }
-#ifdef _OPENMP
-#pragma omp parallel num_threads(plan.getNumThreads())
-#endif
-   plan.execute_expert<false, false, betaIsZero>();
-}
-
-// The number of threads in a parallel region that asks for numThreads
-static int teamSize(int numThreads)
-{
-   int size = 1;
+   const int numThreads = plan.getNumThreads();
+   bool enoughThreads = numThreads == 1;
 #ifdef _OPENMP
 #pragma omp parallel num_threads(numThreads)
-#pragma omp single
-   size = omp_get_num_threads();
 #endif
-   return size;
+   {
+#ifdef _OPENMP
+#pragma omp single
+      enoughThreads = omp_get_num_threads() == numThreads;
+#endif
+      if( enoughThreads )
+         plan.execute_expert<false, false, betaIsZero>();
+   }
+   return enoughThreads;
 }
 
-static int check(const Case &c)
+// Returns the number of checks with errors, and adds the number of checks without enough threads
+// to incomplete
+static int check(const Case &c, int &incomplete)
 {
    const std::vector<size_t> strideA = strides(c.outerSizeA, false);
    const std::vector<size_t> strideOuterB = strides(c.outerSizeB, false);
@@ -99,8 +101,7 @@ static int check(const Case &c)
    for(size_t i=0; i < c.perm.size(); ++i)
       strideB[c.perm[i]] = strideOuterB[i];
 
-   // Large blocks from calloc() take memory only where they are touched, so most of the padding
-   // takes none
+   // Large blocks from calloc() take memory only where they are touched
    float *A = (float*) calloc(product(c.outerSizeA), sizeof(float));
    float *B = (float*) calloc(product(c.outerSizeB), sizeof(float));
    if( A == nullptr || B == nullptr ){
@@ -122,16 +123,17 @@ static int check(const Case &c)
             1.f, A, c.size.data(), c.outerSizeA.data(),
             0.f, B, c.outerSizeB.data(), c.method, numThreads);
       for(int mode=0; mode < NUM_MODES; ++mode){
-         if( mode == REGION && teamSize(numThreads) < numThreads ){
-            // the shares of the missing threads would not be computed
-            printf("%s, numThreads=%d mode=%d: skipped, too few threads\n", c.name, numThreads, mode);
-            continue;
+         size_t errors = 0;
+         bool executed = execute<true>(*plan, 1.f, (Mode) mode);
+         if( executed ){
+            errors += countErrors(c, strideB, B, 1.f);
+            executed = execute<false>(*plan, 2.f, (Mode) mode);
          }
-         execute<true>(*plan, 1.f, (Mode) mode);
-         size_t errors = countErrors(c, strideB, B, 1.f);
-         execute<false>(*plan, 2.f, (Mode) mode);
-         errors += countErrors(c, strideB, B, 3.f);
-         printf("%s, numThreads=%d mode=%d: %zu errors\n", c.name, numThreads, mode, errors);
+         if( executed )
+            errors += countErrors(c, strideB, B, 3.f);
+         printf("%s, numThreads=%d mode=%d: %zu errors%s\n", c.name, numThreads, mode, errors,
+               executed ? "" : ", not completed because of too few threads");
+         incomplete += !executed;
          fflush(stdout);
          failed += errors > 0;
       }
@@ -169,9 +171,9 @@ int main()
       {"the first index stays first, another loop is long", {0,3,1,2},
          {1,65535,34017,1}, {2,65535,34017,2}, {1,1,65535,34017}, {32}, hptt::ESTIMATE},
    };
-   int failed = 0;
+   int failed = 0, incomplete = 0;
    for(const Case &c : cases)
-      failed += check(c);
+      failed += check(c, incomplete);
 
    // The first two indices merge to an extent of 2^32, which is 0 as an int. Creating the plan
    // divides by the number of blocks in that extent. A division by zero stops the program on x86.
@@ -185,6 +187,9 @@ int main()
       printf("[ERROR] %d checks have failed.\n", failed);
       return 1;
    }
-   printf("[SUCCESS] All tests have passed.\n");
+   if( incomplete > 0 )
+      printf("[SUCCESS] No errors, but %d checks were not completed because of too few threads.\n", incomplete);
+   else
+      printf("[SUCCESS] All tests have passed.\n");
    return 0;
 }
