@@ -55,7 +55,8 @@ enum Mode
 {
    PLAIN,
    CONJ,   // conjugates A, which does not change real numbers, but uses other loops
-   REGION, // calls execute_expert() from a parallel region, where each thread computes its share
+   REGION, // calls execute_expert() from a parallel region, where each thread computes its share,
+           // and without streaming stores, which uses other loops
    NUM_MODES
 };
 
@@ -72,7 +73,7 @@ static void execute(hptt::Transpose<float> &plan, float alpha, Mode mode)
 #ifdef _OPENMP
 #pragma omp parallel num_threads(plan.getNumThreads())
 #endif
-   plan.execute_expert<true, false, betaIsZero>();
+   plan.execute_expert<false, false, betaIsZero>();
 }
 
 static int check(const Case &c)
@@ -125,9 +126,10 @@ static int check(const Case &c)
 
 int main()
 {
-   // The product of the sizes 65535 and 34017 is INT_MAX + 81820448. With 256-bit registers, HPTT
-   // splits it into whole blocks of 32, a half block, a quarter block and single elements. With 32
-   // threads, the last thread starts above INT_MAX.
+   // The product of the sizes 65535 and 34017 is INT_MAX + 81820448. With 32 threads, the last
+   // thread starts above INT_MAX. In a loop over the first index of A or B, HPTT splits it into
+   // whole blocks of 32, a half block, a quarter block and single elements, if the first index
+   // moves and registers have 256 bits.
    const Case cases[] = {
       {"all indices merge", {0,1}, {65535,34017}, {65535,34017}, {65535,34017}, {1,32}},
       {"two loops, the inner one is long", {0,1,2}, {65535,34017,1}, {65535,34017,1}, {65535,34018,2}, {1}},
@@ -135,7 +137,12 @@ int main()
       {"two loops, large stride in B", {0,1}, {2,65537}, {2,65537}, {65536,65537}, {1,4}},
       {"reordered, the outer loop is long", {2,0,1}, {65535,34017,1}, {65535,34017,1}, {2,65535,34017}, {1,32}},
       {"reordered, the inner loop is long", {1,2,0}, {1,65535,34017}, {2,65535,34017}, {65535,34017,1}, {1,32}},
-      {"the first index stays first", {0,1,3,2}, {65535,34017,1,1}, {65535,34017,1,1}, {65535,34017,2,2}, {1}},
+      {"reordered, a loop over neither first index is long", {3,1,2,0},
+         {1,65535,34017,1}, {1,65535,34017,2}, {1,65535,34017,2}, {32}},
+      {"the first index stays first and is long", {0,1,3,2},
+         {65535,34017,1,1}, {65535,34017,1,1}, {65535,34017,2,2}, {1}},
+      {"the first index stays first, another loop is long", {0,3,1,2},
+         {1,65535,34017,1}, {2,65535,34017,2}, {1,1,65535,34017}, {32}},
    };
    int failed = 0;
    for(const Case &c : cases)

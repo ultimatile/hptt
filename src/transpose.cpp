@@ -606,7 +606,7 @@ void transpose_int( const floatType* __restrict__ A, const floatType* __restrict
                      const ComputeNode* plan)
 {
    const int64_t inc = plan->inc;
-   const int64_t end = (int64_t) plan->end - (inc - 1); // negative if the loop is shorter than inc
+   const int64_t end = (int64_t) plan->end - (inc - 1); // can be negative if the loop is shorter than inc
    const size_t lda = plan->lda;
    const size_t ldb = plan->ldb;
 
