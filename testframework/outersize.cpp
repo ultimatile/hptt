@@ -12,17 +12,14 @@
 #include <cassert>
 #include <complex>
 #include <cstdio>
-#include <functional>
 #include <limits>
 #include <memory>
-#include <numeric>
 #include <random>
 #include <utility>
 #include <vector>
 
 #include "../include/hptt.h"
-
-typedef std::vector<int> Ints;
+#include "layout.h"
 
 struct Case
 {
@@ -45,24 +42,6 @@ struct Element<std::complex<real> >
    static std::complex<real> make(double re, double im) { return std::complex<real>(re, im); }
    static std::complex<real> conj(std::complex<real> x) { return std::conj(x); }
 };
-
-static size_t product(const Ints &v)
-{
-   return std::accumulate(v.begin(), v.end(), (size_t) 1, std::multiplies<size_t>());
-}
-
-static std::vector<size_t> strides(const Ints &outerSize, bool useRowMajor)
-{
-   const int dim = outerSize.size();
-   std::vector<size_t> stride(dim);
-   size_t total = 1;
-   for(int k=0; k < dim; ++k){
-      const int i = useRowMajor ? dim-1-k : k;
-      stride[i] = total;
-      total *= outerSize[i];
-   }
-   return stride;
-}
 
 // Whether two indices that HPTT keeps have stride 1 in the same tensor. It drops an index of
 // size 1 that is padded in neither tensor.

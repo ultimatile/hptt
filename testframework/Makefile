@@ -31,8 +31,12 @@ all: ${OBJ}
 outersize: outersize.o
 	${CXX} outersize.o ${LIB_PATH} ${LIBS} ${CXX_FLAGS} -o outersize.exe
 
+# Allocates up to 45 GB
+largesize: largesize.o
+	${CXX} largesize.o ${LIB_PATH} ${LIBS} ${CXX_FLAGS} -o largesize.exe
+
 %.o: %.cpp
 	${CXX} ${CXX_FLAGS} ${INCLUDE_PATH} -c $< -o $@
 
 clean:
-	rm -rf *.o benchmark.exe outersize.exe
+	rm -rf *.o benchmark.exe outersize.exe largesize.exe
