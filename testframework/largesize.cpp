@@ -18,6 +18,7 @@ struct Case
    const char *name;
    Ints perm, size, outerSizeA, outerSizeB;
    std::vector<int> numThreads;
+   hptt::SelectionMethod method;
 };
 
 // The offset of the n-th element of the tensor, with the first index running fastest
@@ -76,6 +77,18 @@ static void execute(hptt::Transpose<float> &plan, float alpha, Mode mode)
    plan.execute_expert<false, false, betaIsZero>();
 }
 
+// The number of threads in a parallel region that asks for numThreads
+static int teamSize(int numThreads)
+{
+   int size = 1;
+#ifdef _OPENMP
+#pragma omp parallel num_threads(numThreads)
+#pragma omp single
+   size = omp_get_num_threads();
+#endif
+   return size;
+}
+
 static int check(const Case &c)
 {
    const std::vector<size_t> strideA = strides(c.outerSizeA, false);
@@ -84,7 +97,8 @@ static int check(const Case &c)
    for(size_t i=0; i < c.perm.size(); ++i)
       strideB[c.perm[i]] = strideOuterB[i];
 
-   // calloc() leaves the padding untouched, so that it takes no memory
+   // Large blocks from calloc() take memory only where they are touched, so most of the padding
+   // takes none
    float *A = (float*) calloc(product(c.outerSizeA), sizeof(float));
    float *B = (float*) calloc(product(c.outerSizeB), sizeof(float));
    if( A == nullptr || B == nullptr ){
@@ -104,12 +118,13 @@ static int check(const Case &c)
    for(int numThreads : c.numThreads){
       auto plan = hptt::create_plan(c.perm.data(), (int) c.perm.size(),
             1.f, A, c.size.data(), c.outerSizeA.data(),
-            0.f, B, c.outerSizeB.data(), hptt::ESTIMATE, numThreads);
+            0.f, B, c.outerSizeB.data(), c.method, numThreads);
       for(int mode=0; mode < NUM_MODES; ++mode){
-#ifndef _OPENMP
-         if( mode == REGION && numThreads > 1 )
-            continue; // without OpenMP, only the first thread's share would be computed
-#endif
+         if( mode == REGION && teamSize(numThreads) < numThreads ){
+            // the shares of the missing threads would not be computed
+            printf("%s, numThreads=%d mode=%d: skipped, too few threads\n", c.name, numThreads, mode);
+            continue;
+         }
          execute<true>(*plan, 1.f, (Mode) mode);
          size_t errors = countErrors(c, strideB, B, 1.f);
          execute<false>(*plan, 2.f, (Mode) mode);
@@ -131,27 +146,35 @@ int main()
    // whole blocks of 32, a half block, a quarter block and single elements, if the first index
    // moves and registers have 256 bits.
    const Case cases[] = {
-      {"all indices merge", {0,1}, {65535,34017}, {65535,34017}, {65535,34017}, {1,32}},
-      {"two loops, the inner one is long", {0,1,2}, {65535,34017,1}, {65535,34017,1}, {65535,34018,2}, {1}},
-      {"two loops, large stride in A", {0,1}, {2,65537}, {65536,65537}, {2,65537}, {1,4}},
-      {"two loops, large stride in B", {0,1}, {2,65537}, {2,65537}, {65536,65537}, {1,4}},
-      {"reordered, the outer loop is long", {2,0,1}, {65535,34017,1}, {65535,34017,1}, {2,65535,34017}, {1,32}},
-      {"reordered, the inner loop is long", {1,2,0}, {1,65535,34017}, {2,65535,34017}, {65535,34017,1}, {1,32}},
+      {"all indices merge", {0,1},
+         {65535,34017}, {65535,34017}, {65535,34017}, {1,32}, hptt::ESTIMATE},
+      {"two loops, the inner one is long", {0,1,2},
+         {65535,34017,1}, {65535,34017,1}, {65535,34018,2}, {1}, hptt::ESTIMATE},
+      {"two loops, large stride in A", {0,1},
+         {2,65537}, {65536,65537}, {2,65537}, {1,4}, hptt::ESTIMATE},
+      {"two loops, large stride in B", {0,1},
+         {2,65537}, {2,65537}, {65536,65537}, {1,4}, hptt::ESTIMATE},
+      {"reordered, the outer loop is long", {2,0,1},
+         {65535,34017,1}, {65535,34017,1}, {2,65535,34017}, {1,32}, hptt::ESTIMATE},
+      {"reordered, auto-tuned", {2,0,1},
+         {65535,34017,1}, {65535,34017,1}, {2,65535,34017}, {32}, hptt::MEASURE},
+      {"reordered, the inner loop is long", {1,2,0},
+         {1,65535,34017}, {2,65535,34017}, {65535,34017,1}, {1,32}, hptt::ESTIMATE},
       {"reordered, a loop over neither first index is long", {3,1,2,0},
-         {1,65535,34017,1}, {1,65535,34017,2}, {1,65535,34017,2}, {32}},
+         {1,65535,34017,1}, {1,65535,34017,2}, {1,65535,34017,2}, {32}, hptt::ESTIMATE},
       {"the first index stays first and is long", {0,1,3,2},
-         {65535,34017,1,1}, {65535,34017,1,1}, {65535,34017,2,2}, {1}},
+         {65535,34017,1,1}, {65535,34017,1,1}, {65535,34017,2,2}, {1}, hptt::ESTIMATE},
       {"the first index stays first, another loop is long", {0,3,1,2},
-         {1,65535,34017,1}, {2,65535,34017,2}, {1,1,65535,34017}, {32}},
+         {1,65535,34017,1}, {2,65535,34017,2}, {1,1,65535,34017}, {32}, hptt::ESTIMATE},
    };
    int failed = 0;
    for(const Case &c : cases)
       failed += check(c);
 
    // The first two indices merge to an extent of 2^32, which is 0 as an int. Creating the plan
-   // divides by the number of blocks in that extent. A division by zero stops the program on x86,
-   // and elsewhere only with -fsanitize=undefined. The tensors take 64 GiB each, so the plan is
-   // not executed.
+   // divides by the number of blocks in that extent. A division by zero stops the program on x86.
+   // On ARM it goes unnoticed, but -fsanitize=undefined reports it. The tensors take 64 GiB each,
+   // so the plan is not executed.
    const int perm[] = {0,1,3,2}, size[] = {65536,65536,2,2};
    hptt::create_plan(perm, 4, 1.f, (const float*) nullptr, size, nullptr, 0.f, (float*) nullptr, nullptr,
          hptt::ESTIMATE, 4);
