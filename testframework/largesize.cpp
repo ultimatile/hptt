@@ -13,6 +13,8 @@
 #include "../include/hptt.h"
 #include "layout.h"
 
+static_assert(sizeof(size_t) >= 8, "the tensors of this test need a 64-bit address space");
+
 struct Case
 {
    const char *name;
