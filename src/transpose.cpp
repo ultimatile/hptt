@@ -14,6 +14,7 @@
 #include <chrono>
 
 #include <float.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <assert.h>
 
@@ -68,7 +69,7 @@ static void streamingStore( floatType* out, const floatType *in )
 #include <immintrin.h>
 
 template<typename floatType>
-static INLINE void prefetch(const floatType* A, const int lda)
+static INLINE void prefetch(const floatType* A, const size_t lda)
 {
    constexpr int blocking_micro_ = REGISTER_BITS/8 / sizeof(floatType);
    for(int i=0;i < blocking_micro_; ++i)
@@ -237,7 +238,7 @@ void streamingStore<double>( double* out, const double*in ){
 }
 #else
 template<typename floatType>
-static INLINE void prefetch(const floatType* A, const int lda) { }
+static INLINE void prefetch(const floatType* A, const size_t lda) { }
 #endif
 
 #ifdef HPTT_ARCH_ARM
@@ -368,8 +369,8 @@ struct micro_kernel<float, betaIsZero>
 
 
 template<int betaIsZero, typename floatType, bool conjA>
-static INLINE void macro_kernel_scalar(const floatType* __restrict__ A, const size_t lda, int blockingA,  
-                                             floatType* __restrict__ B, const size_t ldb, int blockingB,
+static INLINE void macro_kernel_scalar(const floatType* __restrict__ A, const size_t lda, int64_t blockingA,
+                                             floatType* __restrict__ B, const size_t ldb, int64_t blockingB,
                                              const floatType alpha ,const floatType beta)
 {
 #ifdef DEBUG
@@ -377,15 +378,15 @@ static INLINE void macro_kernel_scalar(const floatType* __restrict__ A, const si
 #endif
 
    if( betaIsZero )
-      for(int j=0; j < blockingA; ++j)
-         for(int i=0; i < blockingB; ++i)
+      for(int64_t j=0; j < blockingA; ++j)
+         for(int64_t i=0; i < blockingB; ++i)
             if( conjA )
                B[i + j * ldb] = alpha * conj(A[i * lda + j]);
             else
                B[i + j * ldb] = alpha * A[i * lda + j];
    else
-      for(int j=0; j < blockingA; ++j)
-         for(int i=0; i < blockingB; ++i)
+      for(int64_t j=0; j < blockingA; ++j)
+         for(int64_t i=0; i < blockingB; ++i)
             if( conjA )
                B[i + j * ldb] = alpha * conj(A[i * lda + j]) + beta * B[i + j * ldb];
             else
@@ -569,15 +570,15 @@ static INLINE void macro_kernel(const floatType* __restrict__ A, const floatType
 }
 
 template<int betaIsZero, typename floatType, bool conjA>
-void transpose_int_scalar( const floatType* __restrict__ A, int sizeStride1A, 
-                                  floatType* __restrict__ B, int sizeStride1B, const floatType alpha, const floatType beta, const ComputeNode* plan)
+void transpose_int_scalar( const floatType* __restrict__ A, int64_t sizeStride1A,
+                                  floatType* __restrict__ B, int64_t sizeStride1B, const floatType alpha, const floatType beta, const ComputeNode* plan)
 {
-   const int32_t end = plan->end;
+   const int64_t end = plan->end;
    const size_t lda = plan->lda;
    const size_t ldb = plan->ldb;
    if( plan->next->next != nullptr ){
       // recurse
-      int i = plan->start;
+      int64_t i = plan->start;
       if( plan->isFirstIndexA )
          transpose_int_scalar<betaIsZero, floatType, conjA>( &A[i*lda], end - plan->start, &B[i*ldb], sizeStride1B, alpha, beta, plan->next);
       else if( plan->isFirstIndexB )
@@ -589,7 +590,7 @@ void transpose_int_scalar( const floatType* __restrict__ A, int sizeStride1A,
       // macro-kernel
       const size_t lda_macro = plan->next->lda;
       const size_t ldb_macro = plan->next->ldb;
-      int i = plan->start;
+      int64_t i = plan->start;
       const size_t scalarRemainder = plan->end - plan->start;
       if( scalarRemainder > 0 ){
          if( plan->isFirstIndexA )
@@ -604,8 +605,8 @@ void transpose_int( const floatType* __restrict__ A, const floatType* __restrict
                      floatType* __restrict__ B, const floatType* __restrict__ Bnext, const floatType alpha, const floatType beta, 
                      const ComputeNode* plan)
 {
-   const int32_t end = plan->end - (plan->inc - 1);
-   const int32_t inc = plan->inc;
+   const int64_t inc = plan->inc;
+   const int64_t end = (int64_t) plan->end - (inc - 1); // can be negative if the loop is shorter than inc
    const size_t lda = plan->lda;
    const size_t ldb = plan->ldb;
 
@@ -614,7 +615,7 @@ void transpose_int( const floatType* __restrict__ A, const floatType* __restrict
 
    if( plan->next->next != nullptr ){
       // recurse
-      int32_t i;
+      int64_t i;
       for(i = plan->start; i < end; i+= inc)
       {
          if( i + inc < end )
@@ -649,7 +650,7 @@ void transpose_int( const floatType* __restrict__ A, const floatType* __restrict
       const size_t ldb_macro = plan->next->ldb;
       // invoke macro-kernel
       
-      int32_t i;
+      int64_t i;
       for(i = plan->start; i < end; i+= inc)
          if( i + inc < end )
             macro_kernel<blockingA, blockingB, betaIsZero,floatType, useStreamingStores, conjA>(&A[i*lda], &A[(i+1)*lda], lda_macro, &B[i*ldb], &B[(i+1)*ldb], ldb_macro, alpha, beta);
@@ -684,19 +685,19 @@ template<int betaIsZero, typename floatType, bool useStreamingStores, bool conjA
 void transpose_int_constStride1( const floatType* __restrict__ A, floatType* __restrict__ B, const floatType alpha, const floatType beta, 
       const ComputeNode* plan)
 {
-   const int32_t end = plan->end - (plan->inc - 1);
-   constexpr int32_t inc = 1; // TODO
+   const int64_t end = (int64_t) plan->end - ((int64_t) plan->inc - 1);
+   constexpr int64_t inc = 1; // TODO
    const size_t lda = plan->lda;
    const size_t ldb = plan->ldb;
 
    if( plan->next != nullptr )
-      for(int i = plan->start; i < end; i+= inc)
+      for(int64_t i = plan->start; i < end; i+= inc)
          // recurse
          transpose_int_constStride1<betaIsZero, floatType, useStreamingStores, conjA>( &A[i*lda], &B[i*ldb], alpha, beta, plan->next);
    else 
       if( !betaIsZero )
       {
-         for(int32_t i = plan->start; i < end; i+= inc)
+         for(int64_t i = plan->start; i < end; i+= inc)
             if( conjA )
                B[i] = alpha * conj(A[i]) + beta * B[i];
             else
@@ -705,18 +706,18 @@ void transpose_int_constStride1( const floatType* __restrict__ A, floatType* __r
          if( useStreamingStores)
             if( conjA )
 #pragma vector nontemporal
-               for(int32_t i = plan->start; i < end; i+= inc)
+               for(int64_t i = plan->start; i < end; i+= inc)
                   B[i] = alpha * conj(A[i]);
             else
 #pragma vector nontemporal
-               for(int32_t i = plan->start; i < end; i+= inc)
+               for(int64_t i = plan->start; i < end; i+= inc)
                   B[i] = alpha * A[i];
          else
             if( conjA )
-               for(int32_t i = plan->start; i < end; i+= inc)
+               for(int64_t i = plan->start; i < end; i+= inc)
                   B[i] = alpha * conj(A[i]);
             else
-               for(int32_t i = plan->start; i < end; i+= inc)
+               for(int64_t i = plan->start; i < end; i+= inc)
                   B[i] = alpha * A[i];
       }
 }
@@ -867,12 +868,12 @@ void Transpose<floatType>::executeEstimate(const Plan *plan) noexcept
 
 
 template<int betaIsZero, typename floatType, bool useStreamingStores, bool spawnThreads, bool conjA>
-static void axpy_1D( const floatType* __restrict__ A, floatType* __restrict__ B, const int myStart, const int myEnd, const floatType alpha, const floatType beta, int numThreads)
+static void axpy_1D( const floatType* __restrict__ A, floatType* __restrict__ B, const size_t myStart, const size_t myEnd, const floatType alpha, const floatType beta, int numThreads)
 {
    if( !betaIsZero )
    {
       HPTT_DUPLICATE(spawnThreads,
-         for(int32_t i = myStart; i < myEnd; i++)
+         for(size_t i = myStart; i < myEnd; i++)
             if( conjA )
                B[i] = alpha * conj(A[i]) + beta * B[i];
             else
@@ -882,7 +883,7 @@ static void axpy_1D( const floatType* __restrict__ A, floatType* __restrict__ B,
       if( useStreamingStores)
 #pragma vector nontemporal
          HPTT_DUPLICATE(spawnThreads,
-            for(int32_t i = myStart; i < myEnd; i++)
+            for(size_t i = myStart; i < myEnd; i++)
                if( conjA )
                   B[i] = alpha * conj(A[i]);
                else
@@ -890,7 +891,7 @@ static void axpy_1D( const floatType* __restrict__ A, floatType* __restrict__ B,
          )
       else
          HPTT_DUPLICATE(spawnThreads,
-            for(int32_t i = myStart; i < myEnd; i++)
+            for(size_t i = myStart; i < myEnd; i++)
                if( conjA )
                   B[i] = alpha * conj(A[i]);
                else
@@ -900,15 +901,15 @@ static void axpy_1D( const floatType* __restrict__ A, floatType* __restrict__ B,
 }
 
 template<int betaIsZero, typename floatType, bool useStreamingStores, bool spawnThreads, bool conjA>
-static void axpy_2D( const floatType* __restrict__ A, const int lda, 
-                        floatType* __restrict__ B, const int ldb, 
-                        const int n0, const int myStart, const int myEnd, const floatType alpha, const floatType beta, int numThreads)
+static void axpy_2D( const floatType* __restrict__ A, const size_t lda,
+                        floatType* __restrict__ B, const size_t ldb,
+                        const size_t n0, const size_t myStart, const size_t myEnd, const floatType alpha, const floatType beta, int numThreads)
 {
    if( !betaIsZero )
    {
       HPTT_DUPLICATE(spawnThreads,
-         for(int32_t j = myStart; j < myEnd; j++)
-            for(int32_t i = 0; i < n0; i++)
+         for(size_t j = myStart; j < myEnd; j++)
+            for(size_t i = 0; i < n0; i++)
                if( conjA )
                   B[i + j * ldb] = alpha * conj(A[i + j * lda]) + beta * B[i + j * ldb];
                else
@@ -917,9 +918,9 @@ static void axpy_2D( const floatType* __restrict__ A, const int lda,
    } else {
       if( useStreamingStores)
          HPTT_DUPLICATE(spawnThreads,
-            for(int32_t j = myStart; j < myEnd; j++)
+            for(size_t j = myStart; j < myEnd; j++)
 _Pragma("vector nontemporal")
-            for(int32_t i = 0; i < n0; i++)
+            for(size_t i = 0; i < n0; i++)
                if( conjA )
                   B[i + j * ldb] = alpha * conj(A[i + j * lda]);
                else
@@ -927,8 +928,8 @@ _Pragma("vector nontemporal")
          )
       else
          HPTT_DUPLICATE(spawnThreads,
-            for(int32_t j = myStart; j < myEnd; j++)
-               for(int32_t i = 0; i < n0; i++)
+            for(size_t j = myStart; j < myEnd; j++)
+               for(size_t i = 0; i < n0; i++)
                   if( conjA )
                      B[i + j * ldb] = alpha * conj(A[i + j * lda]);
                   else
@@ -939,7 +940,7 @@ _Pragma("vector nontemporal")
 
 template<typename floatType> 
 template<bool spawnThreads>
-void Transpose<floatType>::getStartEnd(int n, int &myStart, int &myEnd) const
+void Transpose<floatType>::getStartEnd(size_t n, size_t &myStart, size_t &myEnd) const
 {
 #ifdef _OPENMP
    int myLocalThreadId = getLocalThreadId(omp_get_thread_num());
@@ -959,7 +960,7 @@ void Transpose<floatType>::getStartEnd(int n, int &myStart, int &myEnd) const
       return;
    }
 
-   const int workPerThread = (n + numThreads_-1)/numThreads_;
+   const size_t workPerThread = (n + numThreads_-1)/numThreads_;
    myStart = std::min(n, myLocalThreadId * workPerThread);
    myEnd = std::min(n, (myLocalThreadId+1) * workPerThread);
 }
@@ -984,8 +985,8 @@ void Transpose<floatType>::execute_expert() noexcept
       exit(-1);
    }
 
-   int myStart = 0;
-   int myEnd = 0;
+   size_t myStart = 0;
+   size_t myEnd = 0;
 
    if( dim_ == 1)
    {
@@ -1072,7 +1073,7 @@ int Transpose<floatType>::getIncrement( int loopIdx ) const
 }
 
 template<typename floatType>
-void Transpose<floatType>::getAvailableParallelism( std::vector<int> &numTasksPerLoop ) const
+void Transpose<floatType>::getAvailableParallelism( std::vector<size_t> &numTasksPerLoop ) const
 {
    numTasksPerLoop.resize(dim_);
    for(int loopIdx=0; loopIdx < dim_; ++loopIdx){
@@ -1083,7 +1084,7 @@ void Transpose<floatType>::getAvailableParallelism( std::vector<int> &numTasksPe
 
 template<typename floatType>
 void Transpose<floatType>::getAllParallelismStrategies( std::list<int> &primeFactorsToMatch, 
-                                             std::vector<int> &availableParallelismAtLoop, 
+                                             std::vector<size_t> &availableParallelismAtLoop,
                                              std::vector<int> &achievedParallelismAtLoop, 
                                              std::vector<std::vector<int> > &parallelismStrategies) const
 {
@@ -1095,7 +1096,7 @@ void Transpose<floatType>::getAllParallelismStrategies( std::list<int> &primeFac
          for( int i = 0; i < dim_; i++ )
          {
             std::list<int> primeFactorsToMatch_(primeFactorsToMatch); 
-            std::vector<int> availableParallelismAtLoop_(availableParallelismAtLoop); 
+            std::vector<size_t> availableParallelismAtLoop_(availableParallelismAtLoop);
             std::vector<int> achievedParallelismAtLoop_(achievedParallelismAtLoop);
 
             primeFactorsToMatch_.erase( std::find(primeFactorsToMatch_.begin(), primeFactorsToMatch_.end(), p) );
@@ -1117,7 +1118,7 @@ void Transpose<floatType>::getAllParallelismStrategies( std::list<int> &primeFac
 
 // balancing if one tries to parallelize avail many tasks with req many threads
 // e.g., balancing(3,4) = 0.75
-static float getBalancing(int avail, int req)
+static float getBalancing(size_t avail, size_t req)
 {
    return ((float)(avail))/(((avail+req-1)/req)*req);
 }
@@ -1132,7 +1133,7 @@ float Transpose<floatType>::getLoadBalance( const std::vector<int> &parallelismS
       int inc = this->getIncrement(i);
       while(sizeA_[i] < inc)
          inc /= 2;
-      int availableParallelism = (sizeA_[i] + inc - 1) / inc;
+      size_t availableParallelism = (sizeA_[i] + inc - 1) / inc;
 
       if( i == 0 || perm_[i] == 0) 
          // account for the load-imbalancing due to blocking
@@ -1155,10 +1156,10 @@ float Transpose<floatType>::getLoadBalance( const std::vector<int> &parallelismS
 template<typename floatType>
 void Transpose<floatType>::getBestParallelismStrategy ( std::vector<int> &bestParallelismStrategy ) const
 {
-   std::vector<int> availableParallelismAtLoop;
+   std::vector<size_t> availableParallelismAtLoop;
    this->getAvailableParallelism( availableParallelismAtLoop);
-   int totalAvailableParallelism = std::accumulate(availableParallelismAtLoop.begin(), 
-                                 availableParallelismAtLoop.end(), 1, std::multiplies<int>());
+   size_t totalAvailableParallelism = std::accumulate(availableParallelismAtLoop.begin(),
+                                 availableParallelismAtLoop.end(), size_t(1), std::multiplies<size_t>());
 
    // reduce the probability of parallelizing the stride-1 index
    // if this loops would be parallelized, these two statements ensure that each
@@ -1176,9 +1177,9 @@ void Transpose<floatType>::getBestParallelismStrategy ( std::vector<int> &bestPa
                                 (availableParallelismAtLoop[perm_[0]]/reduceParallelismB);
    if( totalAvailableParallelism < 2 * numThreads_ )
       reduceParallelismA = 1;
-   availableParallelismAtLoop[perm_[0]] = std::max(1, availableParallelismAtLoop[perm_[0]] 
+   availableParallelismAtLoop[perm_[0]] = std::max<size_t>(1, availableParallelismAtLoop[perm_[0]]
                                                    / reduceParallelismB ); 
-   availableParallelismAtLoop[0] = std::max(1, availableParallelismAtLoop[0] / reduceParallelismA );
+   availableParallelismAtLoop[0] = std::max<size_t>(1, availableParallelismAtLoop[0] / reduceParallelismA );
 
    // Objectives: 1) load-balancing 
    //             2) avoid parallelizing stride-1 loops (rational: less consecutive memory accesses)
@@ -1202,7 +1203,7 @@ void Transpose<floatType>::getBestParallelismStrategy ( std::vector<int> &bestPa
 
       // Option 1: keep parallelizing non-stride-1 loops only, but allowing load-imbalance
       std::vector<int> strat1(bestParallelismStrategy);
-      std::vector<int> avail1(availableParallelismAtLoop);
+      std::vector<size_t> avail1(availableParallelismAtLoop);
       std::list<int> primes1(primeFactors);
       int totalTasks1 = totalTasks;
       parallelize( strat1, avail1, totalTasks1, primes1, 0.92, loopsAllowed);
@@ -1216,7 +1217,7 @@ void Transpose<floatType>::getBestParallelismStrategy ( std::vector<int> &bestPa
       {
          // Option 2: also parallelize stride-1 loops, enforcing perfect loop balancing
          std::vector<int> strat2(bestParallelismStrategy);
-         std::vector<int> avail2(availableParallelismAtLoop);
+         std::vector<size_t> avail2(availableParallelismAtLoop);
          std::list<int> primes2(primeFactors);
          int totalTasks2 = totalTasks;
          parallelize( strat2, avail2, totalTasks2, primes2, 1.0, loopsAllowedStride1 );
@@ -1288,7 +1289,7 @@ void Transpose<floatType>::getBestParallelismStrategy ( std::vector<int> &bestPa
 
 template<typename floatType>
 void Transpose<floatType>::parallelize( std::vector<int> &parallelismStrategy,
-                                        std::vector<int> &availableParallelismAtLoop, 
+                                        std::vector<size_t> &availableParallelismAtLoop,
                                         int &totalTasks,
                                         std::list<int> &primeFactors, 
                                         const float minBalancing, const std::vector<int> &loopsAllowed ) const
@@ -1329,7 +1330,7 @@ void Transpose<floatType>::parallelize( std::vector<int> &parallelismStrategy,
 template<typename floatType>
 double Transpose<floatType>::parallelismCostHeuristic( const std::vector<int> &achievedParallelismAtLoop ) const
 {
-   std::vector<int> availableParallelismAtLoop;
+   std::vector<size_t> availableParallelismAtLoop;
    this->getAvailableParallelism( availableParallelismAtLoop);
 
    double cost = 1;
@@ -1338,9 +1339,9 @@ double Transpose<floatType>::parallelismCostHeuristic( const std::vector<int> &a
       if ( achievedParallelismAtLoop[loopIdx] <= 1 ) 
          continue;
 
-      const int blocksPerThread = (availableParallelismAtLoop[loopIdx] + achievedParallelismAtLoop[loopIdx] -1) / achievedParallelismAtLoop[loopIdx];
+      const size_t blocksPerThread = (availableParallelismAtLoop[loopIdx] + achievedParallelismAtLoop[loopIdx] -1) / achievedParallelismAtLoop[loopIdx];
       int inc = this->getIncrement( loopIdx );
-      const int effectiveSize = blocksPerThread * inc * achievedParallelismAtLoop[loopIdx];
+      const size_t effectiveSize = blocksPerThread * inc * achievedParallelismAtLoop[loopIdx];
       cost *= ((double)(effectiveSize ) / sizeA_[loopIdx]);
    } 
 
@@ -1352,7 +1353,7 @@ double Transpose<floatType>::parallelismCostHeuristic( const std::vector<int> &a
    cost *= std::pow(1.00015, std::min(16,achievedParallelismAtLoop[perm_[0]] - 1)); // parallelization in stride-1 of A
    
 
-   const int workPerThread = (availableParallelismAtLoop[perm_[0]] + achievedParallelismAtLoop[perm_[0]] -1) / achievedParallelismAtLoop[perm_[0]];
+   const size_t workPerThread = (availableParallelismAtLoop[perm_[0]] + achievedParallelismAtLoop[perm_[0]] -1) / achievedParallelismAtLoop[perm_[0]];
    if( workPerThread * sizeof(floatType) % 64 != 0 && achievedParallelismAtLoop[perm_[0]] > 1 ){ //avoid false-sharing
       cost *= std::pow(1.00015, std::min(16,achievedParallelismAtLoop[perm_[0]] - 1)); // penalize this parallelization again
    }
@@ -1391,7 +1392,7 @@ void Transpose<floatType>::getParallelismStrategies(std::vector<std::vector<int>
    if( this->infoLevel_ > 0 )
       printVector(primeFactors,"primes");
 
-   std::vector<int> availableParallelismAtLoop;
+   std::vector<size_t> availableParallelismAtLoop;
    this->getAvailableParallelism( availableParallelismAtLoop);
    if( this->infoLevel_ > 0 )
       printVector(availableParallelismAtLoop,"available Parallelism");
@@ -1693,13 +1694,13 @@ void Transpose<floatType>::fuseIndices()
          printf("%d ",perm_[i]);
       printf("\nsizes_new: ");
       for(int i=0;i < dim_ ; ++i)
-         printf("%d ",sizeA_[i]);
+         printf("%zu ",sizeA_[i]);
       printf("\nouterSizeA_new: ");
       for(int i=0;i < dim_ ; ++i)
-         printf("%d ",outerSizeA_[i]);
+         printf("%zu ",outerSizeA_[i]);
       printf("\nouterSizeB_new: ");
       for(int i=0;i < dim_ ; ++i)
-         printf("%d ",outerSizeB_[i]);
+         printf("%zu ",outerSizeB_[i]);
       printf("\n");
 #endif
    } 
@@ -1709,8 +1710,8 @@ void Transpose<floatType>::fuseIndices()
 template<typename floatType>
 void Transpose<floatType>::getBestLoopOrder( std::vector<int> &loopOrder ) const
 {
-   auto totalOuterSizeA = std::accumulate(outerSizeA_.begin(), outerSizeA_.end(), 1, std::multiplies<size_t>()) * sizeof(floatType);
-   auto totalOuterSizeB = std::accumulate(outerSizeB_.begin(), outerSizeB_.end(), 1, std::multiplies<size_t>()) * sizeof(floatType);
+   auto totalOuterSizeA = std::accumulate(outerSizeA_.begin(), outerSizeA_.end(), size_t(1), std::multiplies<size_t>()) * sizeof(floatType);
+   auto totalOuterSizeB = std::accumulate(outerSizeB_.begin(), outerSizeB_.end(), size_t(1), std::multiplies<size_t>()) * sizeof(floatType);
    if( totalOuterSizeA > totalOuterSizeB && totalOuterSizeB <= 22 * 1024. * 1024. ) // B is likely to fit into L3 cache
    {
       // prefer accesses to A over those to B (Rationale: reduce TLB misses)
@@ -1949,8 +1950,8 @@ void Transpose<floatType>::createPlans( std::vector<std::shared_ptr<Plan> > &pla
                   currentNode->inc = this->getIncrement( index );
 
                   const int numTasksAtLevel = numThreadsAtLoop[index]; //  e.g., 3
-                  const int numParallelismAvailable = (sizeA_[index] + currentNode->inc - 1) / currentNode->inc; // e.g., 5
-                  const int workPerThread = (numParallelismAvailable + numTasksAtLevel -1) / numTasksAtLevel; // ceil(5/3) = 2
+                  const size_t numParallelismAvailable = (sizeA_[index] + currentNode->inc - 1) / currentNode->inc; // e.g., 5
+                  const size_t workPerThread = (numParallelismAvailable + numTasksAtLevel -1) / numTasksAtLevel; // ceil(5/3) = 2
 
                   numThreadsPerComm /= numTasksAtLevel; //numThreads in next communicator // 6/3 = 2
                   const int commId = (taskIdComm/numThreadsPerComm); //  = 0,0,1,1,2,2

@@ -220,7 +220,7 @@ class Transpose
       double parallelismCostHeuristic( const std::vector<int> &loopOrder ) const;
       int getLocalThreadId(int myThreadId) const;
       template<bool spawnThreads>
-      void getStartEnd(int n, int &myStart, int &myEnd) const;
+      void getStartEnd(size_t n, size_t &myStart, size_t &myEnd) const;
       void setParallelStrategy(int id) noexcept { selectedParallelStrategyId_ = id; }
       void setLoopOrder(int id) noexcept { selectedLoopOrderId_ = id; }
 
@@ -229,7 +229,7 @@ class Transpose
        ***************************************************/
       // parallelizes the loops by changing the value of parallelismStrategy
       void parallelize( std::vector<int> &parallelismStrategy,
-                                        std::vector<int> &availableParallelismAtLoop, 
+                                        std::vector<size_t> &availableParallelismAtLoop,
                                         int &totalTasks,
                                         std::list<int> &primeFactors, 
                                         const float minBalancing,
@@ -242,10 +242,10 @@ class Transpose
       void getLoopOrders(std::vector<std::vector<int> > &loopOrders) const;
       void getParallelismStrategies(std::vector<std::vector<int> > &parallelismStrategies) const;
       void getAllParallelismStrategies( std::list<int> &primeFactorsToMatch, 
-            std::vector<int> &availableParallelismAtLoop, 
+            std::vector<size_t> &availableParallelismAtLoop,
             std::vector<int> &achievedParallelismAtLoop, 
             std::vector<std::vector<int> > &parallelismStrategies) const;
-      void getAvailableParallelism( std::vector<int> &numTasksPerLoop ) const;
+      void getAvailableParallelism( std::vector<size_t> &numTasksPerLoop ) const;
       int getIncrement( int loopIdx ) const;
       void executeEstimate(const Plan *plan) noexcept; // almost identical to execute, but it just executes few iterations and then extrapolates
       double getTimeLimit() const;
